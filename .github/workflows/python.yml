@@ -1,0 +1,206 @@
+# CI Python reusable: ruff, mypy, pytest + coverage, pip-audit y CodeQL opcional.
+# Detección automática de gestor: uv.lock -> uv; en caso contrario pip.
+# Ver README.md para inputs y convenciones asumidas.
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Versión de Python
+        type: string
+        default: "3.13"
+      working-directory:
+        description: Subdirectorio del proyecto (monorepos)
+        type: string
+        default: "."
+      lint:
+        description: Ejecutar ruff (check + format)
+        type: boolean
+        default: true
+      typecheck:
+        description: Ejecutar mypy
+        type: boolean
+        default: true
+      test-command:
+        description: Comando de tests (vacío = pytest con cobertura)
+        type: string
+        default: ""
+      coverage-min:
+        description: Cobertura mínima (%) para que pasen los tests
+        type: number
+        default: 80
+      codeql:
+        description: Ejecutar CodeQL (solo gratuito en repos públicos)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: Secret scanning
+    uses: ./.github/workflows/secrets.yml
+
+  lint:
+    name: Lint (ruff)
+    if: ${{ inputs.lint }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ruff check
+        working-directory: ${{ inputs.working-directory }}
+        run: pipx run ruff check .
+
+      - name: Ruff format
+        working-directory: ${{ inputs.working-directory }}
+        run: pipx run ruff format --check .
+
+  typecheck:
+    name: Type-check (mypy)
+    if: ${{ inputs.typecheck }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [ -f uv.lock ]; then
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            uv sync --frozen
+          else
+            python -m pip install --upgrade pip
+            if [ -f requirements.txt ]; then python -m pip install -r requirements.txt; fi
+            if [ -f requirements-dev.txt ]; then python -m pip install -r requirements-dev.txt; fi
+            python -m pip install -e . || echo "proyecto sin paquete instalable"
+          fi
+
+      - name: Mypy
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [ -f uv.lock ]; then
+            uv run --with mypy mypy .
+          else
+            python -m pip install mypy
+            mypy .
+          fi
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [ -f uv.lock ]; then
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            uv sync --frozen
+          else
+            python -m pip install --upgrade pip
+            if [ -f requirements.txt ]; then python -m pip install -r requirements.txt; fi
+            if [ -f requirements-dev.txt ]; then python -m pip install -r requirements-dev.txt; fi
+            python -m pip install -e . || echo "proyecto sin paquete instalable"
+          fi
+
+      - name: Tests + cobertura
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [ -n "${{ inputs.test-command }}" ]; then
+            ${{ inputs.test-command }}
+          elif [ -f uv.lock ]; then
+            uv run --with pytest --with pytest-cov \
+              pytest --cov --cov-branch --cov-report=term-missing --cov-report=xml \
+              --cov-fail-under=${{ inputs.coverage-min }}
+          else
+            python -m pip install pytest pytest-cov
+            pytest --cov --cov-branch --cov-report=term-missing --cov-report=xml \
+              --cov-fail-under=${{ inputs.coverage-min }}
+          fi
+
+      - name: Subir reporte de cobertura
+        if: ${{ always() && hashFiles(format('{0}/coverage.xml', inputs.working-directory)) != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: ${{ inputs.working-directory }}/coverage.xml
+
+  deps:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [ -f uv.lock ]; then
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            uv sync --frozen
+          else
+            python -m pip install --upgrade pip
+            if [ -f requirements.txt ]; then python -m pip install -r requirements.txt; fi
+            if [ -f requirements-dev.txt ]; then python -m pip install -r requirements-dev.txt; fi
+            python -m pip install -e . || echo "proyecto sin paquete instalable"
+          fi
+
+      - name: pip-audit
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          if [ -f uv.lock ]; then
+            uv pip freeze > /tmp/freeze.txt
+          else
+            pip freeze > /tmp/freeze.txt
+          fi
+          pipx run pip-audit -r /tmp/freeze.txt --skip-editable --strict
+
+  codeql:
+    name: CodeQL Analyze
+    if: ${{ inputs.codeql && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: python
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3

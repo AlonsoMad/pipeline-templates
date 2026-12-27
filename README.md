@@ -35,6 +35,43 @@ jobs:
 | `audit-level` | `high` | Severidad mínima que rompe `npm audit` |
 | `codeql` | `false` | SAST; solo en repos públicos (CodeQL gratuito) |
 
+## Variante Python (`python.yml`)
+
+```yaml
+jobs:
+  ci:
+    uses: AlonsoMad/pipeline-templates/.github/workflows/python.yml@v1
+    with:
+      coverage-min: 80
+```
+
+| Input | Default | Descripción |
+|---|---|---|
+| `python-version` | `3.13` | Versión de Python |
+| `working-directory` | `.` | Subdirectorio del proyecto (monorepos) |
+| `lint` | `true` | Ruff: `check` + `format --check` |
+| `typecheck` | `true` | Mypy (se inyecta en CI) |
+| `test-command` | `""` | Comando custom; vacío = pytest + coverage |
+| `coverage-min` | `80` | Cobertura mínima (%) |
+| `codeql` | `false` | SAST (solo gratuito en repos públicos) |
+
+### Convenciones que asume (y conviene seguir)
+
+- `pyproject.toml` (PEP 621) en la raíz del proyecto, con deps de dev.
+- Gestor: si existe `uv.lock` usa `uv` (`sync --frozen`); si no, `pip`
+  (con `requirements*.txt` opcionales). Haz commit del `uv.lock` si usas uv.
+- Tests: los descubre `pytest` (conviención: `tests/`).
+- `pytest-cov` se inyecta en CI con `--cov-branch`; no hace falta pinning.
+- El alta con `--python` también intenta branch protection con los checks
+  `CI / Lint (ruff)`, `CI / Type-check (mypy)`, `CI / Tests`,
+  `CI / Dependency audit`, `CI / Secret scanning`.
+
+### Self-test
+
+El propio repo verifica la pipeline en cada push a main (`selftest.yml`)
+contra `demo/` (ruta uv) y `demo-pip/` (ruta pip). Antes de mover el tag
+`v1`, el self-test debe estar en verde.
+
 ## Acceso entre repos privados
 
 Los reusables de repos privados solo son accesibles desde su propio repo

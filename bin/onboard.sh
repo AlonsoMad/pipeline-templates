@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Alta de un repo en la pipeline estándar.
 #
-#   bin/onboard.sh <owner/repo> [--ref v1] [--node-version 22] [--codeql] [--skip-protection]
+#   bin/onboard.sh <owner/repo> [--python] [--ref v1] [--node-version 22] [--codeql] [--skip-protection]
 #
 # - Crea/actualiza .github/workflows/ci.yml (caller) y .github/dependabot.yml en main.
 # - Borra .github/workflows/codeql.yml si existe (el reusable ya lo incluye).
@@ -16,12 +16,14 @@ REPO="$1"; shift
 REF="v1"
 NODE_VERSION=""
 CODEQL=false
+PYTHON=false
 SKIP_PROTECTION=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ref) REF="$2"; shift 2 ;;
     --node-version) NODE_VERSION="$2"; shift 2 ;;
+    --python) PYTHON=true; shift ;;
     --codeql) CODEQL=true; shift ;;
     --skip-protection) SKIP_PROTECTION=true; shift ;;
     *) echo "argumento desconocido: $1" >&2; usage ;;
@@ -59,6 +61,14 @@ echo "Alta de $REPO (pipeline @$REF)"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
+if [[ "$PYTHON" == true ]]; then
+  WF="python.yml"
+  PROTECTION_CONTEXTS='"CI / Lint (ruff)", "CI / Type-check (mypy)", "CI / Tests", "CI / Dependency audit", "CI / Secret scanning"'
+else
+  WF="ci.yml"
+  PROTECTION_CONTEXTS='"CI / Build & type-check", "CI / Secret scanning", "CI / Dependency audit"'
+fi
+
 CALLER="$TMP/ci.yml"
 {
   cat <<EOF
@@ -75,10 +85,12 @@ permissions:
 
 jobs:
   ci:
-    uses: AlonsoMad/pipeline-templates/.github/workflows/ci.yml@$REF
+    uses: AlonsoMad/pipeline-templates/.github/workflows/$WF@$REF
     with:
 EOF
-  if [[ -n "$NODE_VERSION" ]]; then
+  if [[ "$PYTHON" == true ]]; then
+    echo "      coverage-min: 80"
+  elif [[ -n "$NODE_VERSION" ]]; then
     echo "      node-version: \"$NODE_VERSION\""
   else
     echo "      node-version-file: .nvmrc"
@@ -118,7 +130,7 @@ gh api -X PUT "repos/$REPO/automated-security-fixes" >/dev/null 2>&1 \
 if [[ "$SKIP_PROTECTION" == true ]]; then
   echo "  ○ branch protection omitido (--skip-protection)"
 else
-  PAYLOAD='{"required_status_checks": {"strict": true, "contexts": ["CI / Build & type-check", "CI / Secret scanning", "CI / Dependency audit"]}, "required_pull_request_reviews": null, "enforce_admins": false, "allow_force_pushes": false, "allow_deletions": false}'
+  PAYLOAD='{"required_status_checks": {"strict": true, "contexts": ['"$PROTECTION_CONTEXTS"']}, "required_pull_request_reviews": null, "enforce_admins": false, "allow_force_pushes": false, "allow_deletions": false}'
   if gh api -X PUT "repos/$REPO/branches/main/protection" --input <(printf '%s' "$PAYLOAD") >/dev/null 2>&1; then
     echo "  ✓ Branch protection en main: checks obligatorios + sin force-push"
   else

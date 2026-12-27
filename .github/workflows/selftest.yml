@@ -1,0 +1,32 @@
+# El repo de plantillas se prueba a sí mismo (dogfooding): cada push a main
+# ejecuta la pipeline Python contra dos demos, una con uv y otra con pip.
+
+name: Self-test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - demo/**
+      - demo-pip/**
+      - .github/workflows/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  demo-uv:
+    name: Python (demo, uv)
+    uses: ./.github/workflows/python.yml
+    with:
+      working-directory: demo
+      coverage-min: 90
+
+  demo-pip:
+    name: Python (demo, pip)
+    uses: ./.github/workflows/python.yml
+    with:
+      working-directory: demo-pip
+      coverage-min: 90

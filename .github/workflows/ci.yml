@@ -75,19 +75,7 @@ jobs:
 
   secrets:
     name: Secret scanning
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout (full history)
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Gitleaks
-        env:
-          GITLEAKS_VERSION: 8.24.3
-        run: |
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz
-          ./gitleaks detect --no-banner --redact --exit-code 1
+    uses: ./.github/workflows/secrets.yml
 
   deps:
     name: Dependency audit
