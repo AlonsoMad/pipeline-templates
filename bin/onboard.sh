@@ -167,7 +167,7 @@ if [[ "$SKIP_PROTECTION" == true ]]; then
 elif [[ "$DRY_RUN" == true ]]; then
   echo "  [dry] branch protection"
 else
-  PAYLOAD='{"required_status_checks": {"strict": true, "contexts": ['"$PROTECTION_CONTEXTS"']}, "required_pull_request_reviews": null, "enforce_admins": false, "allow_force_pushes": false, "allow_deletions": false}'
+  PAYLOAD='{"required_status_checks": {"strict": true, "contexts": ['"$PROTECTION_CONTEXTS"']}, "required_pull_request_reviews": null, "enforce_admins": false, "restrictions": null, "allow_force_pushes": false, "allow_deletions": false}'
   if gh api -X PUT "repos/$REPO/branches/main/protection" --input <(printf '%s' "$PAYLOAD") >/dev/null 2>&1; then
     echo "  ✓ Branch protection en main: checks obligatorios + sin force-push"
   else
