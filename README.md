@@ -51,7 +51,9 @@ jobs:
 | `working-directory` | `.` | Subdirectorio del proyecto (monorepos) |
 | `lint` | `true` | Ruff: `check` + `format --check` |
 | `typecheck` | `true` | Mypy (se inyecta en CI) |
-| `test-command` | `""` | Comando custom; vacío = pytest + coverage |
+| `test-command` | `""` | Comando custom (se ejecuta dentro del env del proyecto); vacío = pytest + coverage |
+| `pytest-select` | `""` | Args de selección de pytest, p. ej. `-m "not slow and not gui"` |
+| `test-deps` | `""` | Paquetes extra en el env de tests (p. ej. `pytest-qt`) |
 | `coverage-min` | `80` | Cobertura mínima (%) |
 | `codeql` | `false` | SAST (solo gratuito en repos públicos) |
 

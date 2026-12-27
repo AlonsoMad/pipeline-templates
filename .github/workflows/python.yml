@@ -25,6 +25,14 @@ on:
         description: Comando de tests (vacío = pytest con cobertura)
         type: string
         default: ""
+      pytest-select:
+        description: Argumentos de selección de pytest (p. ej. markers a excluir)
+        type: string
+        default: ""
+      test-deps:
+        description: Paquetes extra que inyectar en el entorno de tests
+        type: string
+        default: ""
       coverage-min:
         description: Cobertura mínima (%) para que pasen los tests
         type: number
@@ -131,18 +139,22 @@ jobs:
 
       - name: Tests + cobertura
         working-directory: ${{ inputs.working-directory }}
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           CMD="${{ inputs.test-command }}"
-          if [ -n "$CMD" ]; then
-            eval "$CMD"
-          elif [ -f uv.lock ]; then
-            uv run --with pytest --with pytest-cov \
-              pytest --cov --cov-branch --cov-report=term-missing --cov-report=xml \
-              --cov-fail-under=${{ inputs.coverage-min }}
+          if [ -z "$CMD" ]; then
+            CMD="pytest ${{ inputs.pytest-select }} --cov --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=${{ inputs.coverage-min }}"
+          fi
+          DEPS="pytest pytest-cov ${{ inputs.test-deps }}"
+          WITH_ARGS=""
+          for d in $DEPS; do WITH_ARGS="$WITH_ARGS --with $d"; done
+          if [ -f uv.lock ]; then
+            # El comando corre SIEMPRE dentro del entorno del proyecto
+            uv run $WITH_ARGS $CMD
           else
-            python -m pip install pytest pytest-cov
-            pytest --cov --cov-branch --cov-report=term-missing --cov-report=xml \
-              --cov-fail-under=${{ inputs.coverage-min }}
+            python -m pip install $DEPS
+            eval "$CMD"
           fi
 
       - name: Subir reporte de cobertura
