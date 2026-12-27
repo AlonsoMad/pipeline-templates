@@ -79,11 +79,16 @@ trap 'rm -rf "$TMP"' EXIT
 
 if [[ "$PYTHON" == true ]]; then
   WF="python.yml"
-  PROTECTION_CONTEXTS='"CI / Lint (ruff)", "CI / Type-check (mypy)", "CI / Tests", "CI / Dependency audit", "CI / Secret scanning"'
+  CONTEXTS=('ci / Lint (ruff)' 'ci / Type-check (mypy)' 'ci / Tests' 'ci / Dependency audit' 'ci / Secret scanning / Secret scanning')
 else
   WF="ci.yml"
-  PROTECTION_CONTEXTS='"CI / Build & type-check", "CI / Secret scanning", "CI / Dependency audit"'
+  CONTEXTS=('ci / Build & type-check' 'ci / Secret scanning / Secret scanning' 'ci / Dependency audit')
 fi
+if [[ "$CODEQL" == true ]]; then
+  CONTEXTS+=('ci / CodeQL Analyze')
+fi
+PROTECTION_CONTEXTS=$(printf '"%s",' "${CONTEXTS[@]}")
+PROTECTION_CONTEXTS=${PROTECTION_CONTEXTS%,}
 
 CALLER="$TMP/ci.yml"
 {
