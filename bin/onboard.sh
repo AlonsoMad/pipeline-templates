@@ -68,6 +68,12 @@ delete_file() { # <path>
 
 echo "Alta de $REPO (pipeline @$REF)"
 
+VISIBILITY=$(gh api "repos/$REPO" --jq .visibility 2>/dev/null || echo "unknown")
+if [[ "$VISIBILITY" == "public" ]]; then
+  echo "  ⚠ Repo público: GitHub solo permite a repos públicos llamar reusables PÚBLICOS."
+  echo "    Opciones: (a) hacer público pipeline-templates, (b) pipeline inline en este repo."
+fi
+
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -112,11 +118,17 @@ EOF
   echo "      codeql: $CODEQL"
 } > "$CALLER"
 
+if [[ "$PYTHON" == true ]]; then
+  ECOSYSTEM="pip"
+else
+  ECOSYSTEM="npm"
+fi
+
 DEPENDABOT="$TMP/dependabot.yml"
-cat > "$DEPENDABOT" <<'EOF'
+cat > "$DEPENDABOT" <<EOF
 version: 2
 updates:
-  - package-ecosystem: npm
+  - package-ecosystem: $ECOSYSTEM
     directory: /
     schedule:
       interval: weekly

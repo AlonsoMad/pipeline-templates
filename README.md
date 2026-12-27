@@ -74,6 +74,17 @@ El propio repo verifica la pipeline en cada push a main (`selftest.yml`)
 contra `demo/` (ruta uv) y `demo-pip/` (ruta pip). Antes de mover el tag
 `v1`, el self-test debe estar en verde.
 
+## Acceso entre repos (visibilidad)
+
+| Caller | Puede llamar reusables de |
+|---|---|
+| privado | privados y públicos |
+| público | **solo públicos** |
+
+Si un repo público debe usar esta pipeline y `pipeline-templates` es
+privado, las opciones son hacerlo público o usar una pipeline inline en
+ese repo (la Access policy solo aplica a callers privados).
+
 ## Acceso entre repos privados
 
 Los reusables de repos privados solo son accesibles desde su propio repo
