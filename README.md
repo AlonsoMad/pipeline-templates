@@ -35,6 +35,16 @@ jobs:
 | `audit-level` | `high` | Severidad mínima que rompe `npm audit` |
 | `codeql` | `false` | SAST; solo en repos públicos (CodeQL gratuito) |
 
+## Acceso entre repos privados
+
+Los reusables de repos privados solo son accesibles desde su propio repo
+por defecto. Este repo ya lo tiene habilitado vía API:
+
+```bash
+gh api -X PUT repos/AlonsoMad/pipeline-templates/actions/permissions/access \
+  -f access_level=user
+```
+
 ## Alta automatizada
 
 ```bash

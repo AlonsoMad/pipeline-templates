@@ -31,20 +31,27 @@ done
 upsert_file() { # <path> <local-file> [commit-msg]
   local path="$1" file="$2" msg="${3:-"ci: onboard pipeline estándar"}" sha payload
   sha=$(gh api "repos/$REPO/contents/$path" --jq .sha 2>/dev/null || true)
-  payload=$(jq -n --arg msg "$msg" --arg b "$(base64 -w0 "$file")" \
-    --arg branch "main" --arg sha "$sha" \
-    '{message: $msg, content: $b, branch: $branch} + (if $sha != "" then {sha: $sha} else {} end)')
-  gh api -X PUT "repos/$REPO/contents/$path" --input <(printf '%s' "$payload") --jq '.commit.sha' \
-    && echo "  ✓ $path"
+  payload=$(python3 -c 'import json,sys; msg,b,branch,sha=sys.argv[1:5]; d={"message":msg,"content":b,"branch":branch}; d.update({"sha":sha} if sha else {}); print(json.dumps(d))' \
+    "$msg" "$(base64 -w0 "$file")" "main" "$sha")
+  if gh api -X PUT "repos/$REPO/contents/$path" --input <(printf '%s' "$payload") --jq '.commit.sha' 2>/dev/null; then
+    echo "  ✓ $path"
+  else
+    echo "  ○ $path sin cambios"
+  fi
 }
 
 delete_file() { # <path>
   local path="$1" sha
   sha=$(gh api "repos/$REPO/contents/$path" --jq .sha 2>/dev/null || true)
-  [[ -z "$sha" ]] && return 0
-  gh api -X DELETE "repos/$REPO/contents/$path" \
-    -f message="ci: remove $path (ahora en pipeline reusable)" -f sha="$sha" --jq '.commit.sha' \
-    && echo "  − $path (duplicado, el reusable lo incluye)"
+  if [[ -z "$sha" ]]; then
+    return 0
+  fi
+  if gh api -X DELETE "repos/$REPO/contents/$path" \
+    -f message="ci: remove $path (ahora en pipeline reusable)" -f sha="$sha" --jq '.commit.sha' 2>/dev/null; then
+    echo "  − $path (duplicado, el reusable lo incluye)"
+  else
+    echo "  ○ $path ya no existe en main"
+  fi
 }
 
 echo "Alta de $REPO (pipeline @$REF)"
@@ -103,13 +110,15 @@ upsert_file ".github/workflows/ci.yml" "$CALLER" "ci: caller de pipeline-templat
 delete_file ".github/workflows/codeql.yml"
 upsert_file ".github/dependabot.yml" "$DEPENDABOT" "ci: dependabot semanal (npm + actions)"
 
-gh api -X PUT "repos/$REPO/automated-security-fixes" >/dev/null \
-  && echo "  ✓ Dependabot security updates activado"
+gh api -X PUT "repos/$REPO/vulnerability-alerts" >/dev/null 2>&1 || true
+gh api -X PUT "repos/$REPO/automated-security-fixes" >/dev/null 2>&1 \
+  && echo "  ✓ Dependabot security updates activado" \
+  || echo "  ✗ No se pudo activar Dependabot security updates"
 
 if [[ "$SKIP_PROTECTION" == true ]]; then
   echo "  ○ branch protection omitido (--skip-protection)"
 else
-  PAYLOAD=$(jq -n '{required_status_checks: {strict: true, contexts: ["CI / Build & type-check", "CI / Secret scanning", "CI / Dependency audit"]}, required_pull_request_reviews: null, enforce_admins: false, allow_force_pushes: false, allow_deletions: false}')
+  PAYLOAD='{"required_status_checks": {"strict": true, "contexts": ["CI / Build & type-check", "CI / Secret scanning", "CI / Dependency audit"]}, "required_pull_request_reviews": null, "enforce_admins": false, "allow_force_pushes": false, "allow_deletions": false}'
   if gh api -X PUT "repos/$REPO/branches/main/protection" --input <(printf '%s' "$PAYLOAD") >/dev/null 2>&1; then
     echo "  ✓ Branch protection en main: checks obligatorios + sin force-push"
   else
