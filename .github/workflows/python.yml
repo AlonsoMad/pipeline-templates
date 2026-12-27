@@ -37,6 +37,10 @@ on:
         description: IDs de CVE a ignorar en pip-audit (separados por comas)
         type: string
         default: ""
+      system-packages:
+        description: Paquetes apt a instalar antes de los tests (p. ej. librerías de Qt)
+        type: string
+        default: ""
       coverage-min:
         description: Cobertura mínima (%) para que pasen los tests
         type: number
@@ -140,6 +144,14 @@ jobs:
             if [ -f requirements-dev.txt ]; then python -m pip install -r requirements-dev.txt; fi
             python -m pip install -e . || echo "proyecto sin paquete instalable"
           fi
+
+      - name: System packages
+        if: ${{ inputs.system-packages != '' }}
+        env:
+          SYSTEM_PACKAGES: ${{ inputs.system-packages }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq $SYSTEM_PACKAGES
 
       - name: Tests + cobertura
         working-directory: ${{ inputs.working-directory }}
