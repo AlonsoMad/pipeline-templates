@@ -189,7 +189,13 @@ jobs:
           else
             pip freeze > /tmp/freeze.txt
           fi
-          pip-audit -r /tmp/freeze.txt --skip-editable --strict
+          # Excluye el propio proyecto (instalable local, no auditable en PyPI)
+          grep -vE '^-e|@ ' /tmp/freeze.txt > /tmp/freeze-clean.txt || true
+          if [ -s /tmp/freeze-clean.txt ]; then
+            pip-audit -r /tmp/freeze-clean.txt --strict
+          else
+            echo "sin dependencias externas que auditar"
+          fi
 
   codeql:
     name: CodeQL Analyze
