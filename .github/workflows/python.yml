@@ -173,8 +173,9 @@ jobs:
           WITH_ARGS=""
           for d in $DEPS; do WITH_ARGS="$WITH_ARGS --with $d"; done
           if [ -f uv.lock ]; then
-            # El comando corre SIEMPRE dentro del entorno del proyecto
-            uv run $WITH_ARGS $CMD
+            # El comando corre SIEMPRE dentro del entorno del proyecto;
+            # eval re-parsea el quoting que llega en los inputs (p. ej. -m "...").
+            eval "uv run $WITH_ARGS $CMD"
           else
             python -m pip install $DEPS
             eval "$CMD"
