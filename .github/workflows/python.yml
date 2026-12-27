@@ -33,6 +33,10 @@ on:
         description: Paquetes extra que inyectar en el entorno de tests
         type: string
         default: ""
+      audit-ignore:
+        description: IDs de CVE a ignorar en pip-audit (separados por comas)
+        type: string
+        default: ""
       coverage-min:
         description: Cobertura mínima (%) para que pasen los tests
         type: number
@@ -141,12 +145,19 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
         env:
           QT_QPA_PLATFORM: offscreen
+          TEST_COMMAND: ${{ inputs.test-command }}
+          PYTEST_SELECT: ${{ inputs.pytest-select }}
+          TEST_DEPS: ${{ inputs.test-deps }}
+          COVERAGE_MIN: ${{ inputs.coverage-min }}
         run: |
-          CMD="${{ inputs.test-command }}"
-          if [ -z "$CMD" ]; then
-            CMD="pytest ${{ inputs.pytest-select }} --cov --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=${{ inputs.coverage-min }}"
+          # Los inputs llegan por env: interpolarlos directamente dentro del
+          # script corrompe el quoting si el valor contiene comillas.
+          if [ -z "$TEST_COMMAND" ]; then
+            CMD="pytest $PYTEST_SELECT --cov --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=$COVERAGE_MIN"
+          else
+            CMD="$TEST_COMMAND"
           fi
-          DEPS="pytest pytest-cov ${{ inputs.test-deps }}"
+          DEPS="pytest pytest-cov $TEST_DEPS"
           WITH_ARGS=""
           for d in $DEPS; do WITH_ARGS="$WITH_ARGS --with $d"; done
           if [ -f uv.lock ]; then
@@ -195,6 +206,8 @@ jobs:
 
       - name: pip-audit
         working-directory: ${{ inputs.working-directory }}
+        env:
+          AUDIT_IGNORE: ${{ inputs.audit-ignore }}
         run: |
           if [ -f uv.lock ]; then
             uv pip freeze > /tmp/freeze.txt
@@ -204,7 +217,13 @@ jobs:
           # Excluye el propio proyecto (instalable local, no auditable en PyPI)
           grep -vE '^-e|@ ' /tmp/freeze.txt > /tmp/freeze-clean.txt || true
           if [ -s /tmp/freeze-clean.txt ]; then
-            pip-audit -r /tmp/freeze-clean.txt --strict
+            ARGS="-r /tmp/freeze-clean.txt --strict"
+            if [ -n "$AUDIT_IGNORE" ]; then
+              IFS=","
+              for id in $AUDIT_IGNORE; do ARGS="$ARGS --ignore-vuln $id"; done
+              unset IFS
+            fi
+            pip-audit $ARGS
           else
             echo "sin dependencias externas que auditar"
           fi
