@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Alta de un repo en la pipeline estándar.
+#
+#   bin/onboard.sh <owner/repo> [--ref v1] [--node-version 22] [--codeql] [--skip-protection]
+#
+# - Crea/actualiza .github/workflows/ci.yml (caller) y .github/dependabot.yml en main.
+# - Borra .github/workflows/codeql.yml si existe (el reusable ya lo incluye).
+# - Activa Dependabot security updates (gratis también en repos privados).
+# - Intenta aplicar branch protection en main; si el plan no lo permite, avisa y sigue.
+set -euo pipefail
+
+usage() { grep '^#' "$0" | head -4; exit 1; }
+[[ $# -ge 1 ]] || usage
+
+REPO="$1"; shift
+REF="v1"
+NODE_VERSION=""
+CODEQL=false
+SKIP_PROTECTION=false
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ref) REF="$2"; shift 2 ;;
+    --node-version) NODE_VERSION="$2"; shift 2 ;;
+    --codeql) CODEQL=true; shift ;;
+    --skip-protection) SKIP_PROTECTION=true; shift ;;
+    *) echo "argumento desconocido: $1" >&2; usage ;;
+  esac
+done
+
+upsert_file() { # <path> <local-file> [commit-msg]
+  local path="$1" file="$2" msg="${3:-"ci: onboard pipeline estándar"}" sha payload
+  sha=$(gh api "repos/$REPO/contents/$path" --jq .sha 2>/dev/null || true)
+  payload=$(jq -n --arg msg "$msg" --arg b "$(base64 -w0 "$file")" \
+    --arg branch "main" --arg sha "$sha" \
+    '{message: $msg, content: $b, branch: $branch} + (if $sha != "" then {sha: $sha} else {} end)')
+  gh api -X PUT "repos/$REPO/contents/$path" --input <(printf '%s' "$payload") --jq '.commit.sha' \
+    && echo "  ✓ $path"
+}
+
+delete_file() { # <path>
+  local path="$1" sha
+  sha=$(gh api "repos/$REPO/contents/$path" --jq .sha 2>/dev/null || true)
+  [[ -z "$sha" ]] && return 0
+  gh api -X DELETE "repos/$REPO/contents/$path" \
+    -f message="ci: remove $path (ahora en pipeline reusable)" -f sha="$sha" --jq '.commit.sha' \
+    && echo "  − $path (duplicado, el reusable lo incluye)"
+}
+
+echo "Alta de $REPO (pipeline @$REF)"
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+CALLER="$TMP/ci.yml"
+{
+  cat <<EOF
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  ci:
+    uses: AlonsoMad/pipeline-templates/.github/workflows/ci.yml@$REF
+    with:
+EOF
+  if [[ -n "$NODE_VERSION" ]]; then
+    echo "      node-version: \"$NODE_VERSION\""
+  else
+    echo "      node-version-file: .nvmrc"
+  fi
+  echo "      codeql: $CODEQL"
+} > "$CALLER"
+
+DEPENDABOT="$TMP/dependabot.yml"
+cat > "$DEPENDABOT" <<'EOF'
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+EOF
+
+upsert_file ".github/workflows/ci.yml" "$CALLER" "ci: caller de pipeline-templates@$REF"
+delete_file ".github/workflows/codeql.yml"
+upsert_file ".github/dependabot.yml" "$DEPENDABOT" "ci: dependabot semanal (npm + actions)"
+
+gh api -X PUT "repos/$REPO/automated-security-fixes" >/dev/null \
+  && echo "  ✓ Dependabot security updates activado"
+
+if [[ "$SKIP_PROTECTION" == true ]]; then
+  echo "  ○ branch protection omitido (--skip-protection)"
+else
+  PAYLOAD=$(jq -n '{required_status_checks: {strict: true, contexts: ["CI / Build & type-check", "CI / Secret scanning", "CI / Dependency audit"]}, required_pull_request_reviews: null, enforce_admins: false, allow_force_pushes: false, allow_deletions: false}')
+  if gh api -X PUT "repos/$REPO/branches/main/protection" --input <(printf '%s' "$PAYLOAD") >/dev/null 2>&1; then
+    echo "  ✓ Branch protection en main: checks obligatorios + sin force-push"
+  else
+    echo "  ✗ Branch protection no aplicable (plan gratuito en repo privado)."
+    echo "    GitHub Pro (~4 USD/mes) o repo público la desbloquea; reintenta sin --skip-protection."
+  fi
+fi
+
+echo "Hecho. La CI correrá en el push a main; verifícala con: gh run list -R $REPO -L 1"

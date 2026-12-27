@@ -1,0 +1,139 @@
+# Reusable CI pipeline — llamada por cada repo via workflow_call.
+# Ver README.md para inputs y ejemplo de caller.
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Versión fija de Node (si va vacía, usa node-version-file)
+        type: string
+        default: ""
+      node-version-file:
+        description: Fichero con la versión de Node
+        type: string
+        default: .nvmrc
+      check-command:
+        description: Type-check/lint (vacío para saltarlo)
+        type: string
+        default: npm run check
+      build-command:
+        description: Build (vacío para saltarlo)
+        type: string
+        default: npm run build
+      install-command:
+        description: Instalación de dependencias
+        type: string
+        default: npm ci
+      audit-level:
+        description: Severidad mínima que rompe npm audit
+        type: string
+        default: high
+      codeql:
+        description: Ejecutar CodeQL (solo gratuito en repos públicos)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & type-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node (versión fija)
+        if: ${{ inputs.node-version != '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - name: Setup Node (desde fichero)
+        if: ${{ inputs.node-version == '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: npm
+
+      - name: Install
+        run: ${{ inputs.install-command }}
+
+      - name: Type-check
+        if: ${{ inputs.check-command != '' }}
+        run: ${{ inputs.check-command }}
+
+      - name: Build
+        if: ${{ inputs.build-command != '' }}
+        run: ${{ inputs.build-command }}
+
+  secrets:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks
+        env:
+          GITLEAKS_VERSION: 8.24.3
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz
+          ./gitleaks detect --no-banner --redact --exit-code 1
+
+  deps:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node (versión fija)
+        if: ${{ inputs.node-version != '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+
+      - name: Setup Node (desde fichero)
+        if: ${{ inputs.node-version == '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: npm
+
+      - name: Install
+        run: ${{ inputs.install-command }}
+
+      - name: Audit
+        run: npm audit --audit-level=${{ inputs.audit-level }}
+
+  codeql:
+    name: CodeQL Analyze
+    if: ${{ inputs.codeql && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
