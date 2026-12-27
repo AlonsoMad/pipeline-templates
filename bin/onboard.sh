@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Alta de un repo en la pipeline estándar.
 #
-#   bin/onboard.sh <owner/repo> [--python] [--ref v1] [--node-version 22] [--codeql] [--skip-protection]
+#   bin/onboard.sh <owner/repo> [--python] [--ref v1] [--node-version 22] [--codeql] [--skip-protection] [--dry-run]
 #
 # - Crea/actualiza .github/workflows/ci.yml (caller) y .github/dependabot.yml en main.
 # - Borra .github/workflows/codeql.yml si existe (el reusable ya lo incluye).
@@ -18,6 +18,7 @@ NODE_VERSION=""
 CODEQL=false
 PYTHON=false
 SKIP_PROTECTION=false
+DRY_RUN=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -26,12 +27,17 @@ while [[ $# -gt 0 ]]; do
     --python) PYTHON=true; shift ;;
     --codeql) CODEQL=true; shift ;;
     --skip-protection) SKIP_PROTECTION=true; shift ;;
+    --dry-run) DRY_RUN=true; shift ;;
     *) echo "argumento desconocido: $1" >&2; usage ;;
   esac
 done
 
 upsert_file() { # <path> <local-file> [commit-msg]
   local path="$1" file="$2" msg="${3:-"ci: onboard pipeline estándar"}" sha payload
+  if [[ "$DRY_RUN" == true ]]; then
+    echo "  [dry] upsert $path"
+    return 0
+  fi
   sha=$(gh api "repos/$REPO/contents/$path" --jq .sha 2>/dev/null || true)
   payload=$(python3 -c 'import json,sys; msg,b,branch,sha=sys.argv[1:5]; d={"message":msg,"content":b,"branch":branch}; d.update({"sha":sha} if sha else {}); print(json.dumps(d))' \
     "$msg" "$(base64 -w0 "$file")" "main" "$sha")
@@ -44,6 +50,10 @@ upsert_file() { # <path> <local-file> [commit-msg]
 
 delete_file() { # <path>
   local path="$1" sha
+  if [[ "$DRY_RUN" == true ]]; then
+    echo "  [dry] delete $path"
+    return 0
+  fi
   sha=$(gh api "repos/$REPO/contents/$path" --jq .sha 2>/dev/null || true)
   if [[ -z "$sha" ]]; then
     return 0
@@ -82,6 +92,10 @@ on:
 permissions:
   contents: read
   security-events: write
+
+concurrency:
+  group: ci-\${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   ci:
@@ -122,13 +136,19 @@ upsert_file ".github/workflows/ci.yml" "$CALLER" "ci: caller de pipeline-templat
 delete_file ".github/workflows/codeql.yml"
 upsert_file ".github/dependabot.yml" "$DEPENDABOT" "ci: dependabot semanal (npm + actions)"
 
-gh api -X PUT "repos/$REPO/vulnerability-alerts" >/dev/null 2>&1 || true
-gh api -X PUT "repos/$REPO/automated-security-fixes" >/dev/null 2>&1 \
-  && echo "  ✓ Dependabot security updates activado" \
-  || echo "  ✗ No se pudo activar Dependabot security updates"
+if [[ "$DRY_RUN" == true ]]; then
+  echo "  [dry] vulnerability-alerts + automated-security-fixes"
+else
+  gh api -X PUT "repos/$REPO/vulnerability-alerts" >/dev/null 2>&1 || true
+  gh api -X PUT "repos/$REPO/automated-security-fixes" >/dev/null 2>&1 \
+    && echo "  ✓ Dependabot security updates activado" \
+    || echo "  ✗ No se pudo activar Dependabot security updates"
+fi
 
 if [[ "$SKIP_PROTECTION" == true ]]; then
   echo "  ○ branch protection omitido (--skip-protection)"
+elif [[ "$DRY_RUN" == true ]]; then
+  echo "  [dry] branch protection"
 else
   PAYLOAD='{"required_status_checks": {"strict": true, "contexts": ['"$PROTECTION_CONTEXTS"']}, "required_pull_request_reviews": null, "enforce_admins": false, "allow_force_pushes": false, "allow_deletions": false}'
   if gh api -X PUT "repos/$REPO/branches/main/protection" --input <(printf '%s' "$PAYLOAD") >/dev/null 2>&1; then
@@ -139,4 +159,9 @@ else
   fi
 fi
 
-echo "Hecho. La CI correrá en el push a main; verifícala con: gh run list -R $REPO -L 1"
+if [[ "$DRY_RUN" == true ]]; then
+  echo "--- caller generado (.github/workflows/ci.yml) ---"
+  cat "$CALLER"
+else
+  echo "Hecho. La CI correrá en el push a main; verifícala con: gh run list -R $REPO -L 1"
+fi

@@ -16,6 +16,10 @@ permissions:
   contents: read
   security-events: write
 
+concurrency:
+  group: selftest-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   demo-uv:
     name: Python (demo, uv)
